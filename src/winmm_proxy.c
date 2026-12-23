@@ -1,4 +1,4 @@
-/* Comanche Gold - Battlefield 2 style controls
+/* Comanche Fix - Battlefield 2 style controls + weapon aim fixes for Comanche Gold
  *
  * Drop-in winmm.dll for the game folder. WC3.EXE reads its joystick through
  * winmm's joyGetDevCapsA/joyGetPosEx; this DLL answers those calls with a
@@ -7,15 +7,19 @@
  *   mouse X/Y      -> stick X/Y (cyclic: roll / pitch), self-centring
  *   W / S          -> throttle axis Z (collective: climb / descend, released = 50%)
  *   A / D          -> rudder axis R (fantail: yaw left / right)
+ *   Shift + mouse  -> mouse X drives the rudder instead of roll; Y still pitches
  *   left button    -> joystick button 1 (fire)
  *   middle button  -> snap stick to centre
  *   right button   -> taps Enter (cycle targets)
  *   mouse wheel    -> taps '[' / ']' (previous / next weapon)
+ *   P              -> the game's Pause key (pause / resume)
  *
  * While the game is polling the joystick (i.e. flying), the game's own W/A/S/D
  * key messages are filtered out so they don't also trigger waypoint/yaw/HUD keys.
+ * It also patches the game's gun / rocket auto-aim in memory (aimfix.c).
  * Every other winmm function is passed straight to the real system DLL (forward.c).
- * Settings: bf2controls.ini next to this DLL. Log: bf2controls.log.
+ * Settings: comanchefix.ini next to this DLL (falls back to an old bf2controls.ini).
+ * Log: comanchefix.log.
  */
 #define WIN32_LEAN_AND_MEAN
 #include <windows.h>
@@ -28,6 +32,7 @@
 typedef void *(__stdcall *getproc_t)(void *module, const char *name);
 int fwd_init(void *real_winmm, getproc_t getproc);
 extern void *p_joyGetPosEx, *p_joyGetDevCapsA; /* export stubs in forward.c */
+void aimfix_apply(const char *ini, void (*log)(const char *fmt, ...)); /* aimfix.c */
 
 /* winmm joystick structs (mmsystem.h is deliberately not included) */
 typedef struct {
@@ -76,6 +81,9 @@ static struct {
     int    invert_throttle;
     double yaw;           /* rudder deflection 0..1 for A / D */
     double yaw_trim;      /* constant rudder offset -1..1 */
+    int    rudder_vk;     /* hold this key to steer the rudder with mouse X, 0 = off */
+    double rudder_sens;   /* rudder fraction per mouse count */
+    int    rudder_centre; /* 1 = pedals ease back to centre when the key is released */
     double pov;           /* value reported for the hat switch */
     double ramp_ms;       /* time to sweep collective/rudder full range */
     int    clip_cursor;
@@ -84,10 +92,12 @@ static struct {
     int    wheel_weapons;     /* 1 = wheel down is next weapon, -1 = wheel up is next, 0 = off */
     int    block_keys;
     int    r_hud;
+    int    p_pause;       /* P = the game's Pause key while flying */
     int    log;
 } cfg;
 
 static char g_dir[MAX_PATH];
+static char g_ini[MAX_PATH];
 static FILE *g_log;
 
 static void logf_(const char *fmt, ...)
@@ -109,10 +119,33 @@ static double ini_num(const char *ini, const char *key, double def)
     return atof(buf);
 }
 
+/* key name ("Shift", "Ctrl", "Alt", "Caps", "Space", a letter/digit, or a
+ * virtual-key number) -> virtual-key code; "Off" or "0" -> 0 */
+static int ini_key(const char *ini, const char *key, const char *def)
+{
+    char b[32];
+    GetPrivateProfileStringA("Controls", key, def, b, sizeof b, ini);
+    if (!lstrcmpiA(b, "Shift")) return VK_SHIFT;
+    if (!lstrcmpiA(b, "Ctrl") || !lstrcmpiA(b, "Control")) return VK_CONTROL;
+    if (!lstrcmpiA(b, "Alt")) return VK_MENU;
+    if (!lstrcmpiA(b, "Caps") || !lstrcmpiA(b, "CapsLock")) return VK_CAPITAL;
+    if (!lstrcmpiA(b, "Space")) return VK_SPACE;
+    if (!lstrcmpiA(b, "Off") || !b[0]) return 0;
+    if (b[0] >= '0' && b[0] <= '9' && b[1]) return atoi(b);  /* VK number */
+    if (b[0] == '0') return 0;
+    if (!b[1]) return (b[0] >= 'a' && b[0] <= 'z') ? b[0] - 32 : (unsigned char)b[0];
+    return VK_SHIFT;
+}
+
 static void load_config(void)
 {
-    char ini[MAX_PATH];
-    snprintf(ini, sizeof ini, "%sbf2controls.ini", g_dir);
+    const char *ini = g_ini;
+    snprintf(g_ini, sizeof g_ini, "%scomanchefix.ini", g_dir);
+    if (GetFileAttributesA(g_ini) == INVALID_FILE_ATTRIBUTES) {
+        char old[MAX_PATH];
+        snprintf(old, sizeof old, "%sbf2controls.ini", g_dir); /* name used up to v1.0 */
+        if (GetFileAttributesA(old) != INVALID_FILE_ATTRIBUTES) lstrcpyA(g_ini, old);
+    }
     cfg.enabled           = (int)ini_num(ini, "Enabled", 1);
     cfg.sens              = ini_num(ini, "MouseSensitivity", 15) / 10000.0;
     cfg.halflife_ms       = ini_num(ini, "StickSpringHalfLifeMs", 120);
@@ -122,6 +155,9 @@ static void load_config(void)
     cfg.invert_throttle   = (int)ini_num(ini, "InvertThrottleAxis", 0);
     cfg.yaw               = ini_num(ini, "YawStrength", 100) / 100.0;
     cfg.yaw_trim          = ini_num(ini, "YawTrim", 0) / 100.0;
+    cfg.rudder_vk         = ini_key(ini, "MouseRudderKey", "Shift");
+    cfg.rudder_sens       = ini_num(ini, "MouseRudderSensitivity", 30) / 10000.0;
+    cfg.rudder_centre     = (int)ini_num(ini, "MouseRudderCentreOnRelease", 1);
     cfg.pov               = ini_num(ini, "HatValue", 65535);
     cfg.ramp_ms           = ini_num(ini, "KeyRampMs", 150);
     cfg.clip_cursor       = (int)ini_num(ini, "LockCursorWhileFlying", 1);
@@ -130,6 +166,7 @@ static void load_config(void)
     cfg.wheel_weapons     = (int)ini_num(ini, "MouseWheelWeapons", 1);
     cfg.block_keys        = (int)ini_num(ini, "BlockGameWASD", 1);
     cfg.r_hud             = (int)ini_num(ini, "HudDetailOnR", 1);
+    cfg.p_pause           = (int)ini_num(ini, "PauseOnP", 1);
     cfg.log               = (int)ini_num(ini, "Log", 1);
 }
 
@@ -230,7 +267,7 @@ static DWORD WINAPI input_thread(LPVOID p)
     ZeroMemory(&wc, sizeof wc);
     wc.lpfnWndProc = sink_proc;
     wc.hInstance = GetModuleHandleA(NULL);
-    wc.lpszClassName = "BF2ControlsSink";
+    wc.lpszClassName = "ComancheFixSink";
     RegisterClassA(&wc);
     HWND h = CreateWindowExA(0, wc.lpszClassName, "", 0, 0, 0, 0, 0, NULL, NULL, wc.hInstance, NULL);
     if (!h) { logf_("input window failed: %lu", GetLastError()); return 0; }
@@ -313,7 +350,7 @@ static UINT __attribute__((noinline)) joy_poll(UINT id, JINFOEX *ji)
 {
     static int logged;
     static DWORD last_t;
-    static double sx, sy, coll = 0.5, yaw;
+    static double sx, sy, coll = 0.5, yaw, mrud;
 
     if (!cfg.enabled) return real_joyGetPosEx ? real_joyGetPosEx(id, ji) : JOYERR_UNPLUGGED_;
     static DWORD seen_flags[32];
@@ -341,6 +378,17 @@ static UINT __attribute__((noinline)) joy_poll(UINT id, JINFOEX *ji)
     LONG dx = InterlockedExchange(&g_dx, 0);
     LONG dy = InterlockedExchange(&g_dy, 0);
 
+    /* rudder modifier held: mouse X moves the pedals instead of rolling,
+     * mouse Y still pitches (a precise aiming mode) */
+    BOOL rud = fg && cfg.rudder_vk && key_down(cfg.rudder_vk);
+    if (rud) {
+        double lim = cfg.yaw > 0 ? cfg.yaw : 1;
+        mrud += dx * cfg.rudder_sens;
+        if (mrud > lim) mrud = lim;
+        if (mrud < -lim) mrud = -lim;
+        dx = 0;           /* mouse Y still pitches the stick */
+    }
+
     /* cyclic: mouse moves the stick, spring pulls it home */
     sx = clamp1(sx + dx * cfg.sens);
     sy = clamp1(sy + dy * cfg.sens * (cfg.invert_pitch ? -1 : 1));
@@ -353,6 +401,7 @@ static UINT __attribute__((noinline)) joy_poll(UINT id, JINFOEX *ji)
     if (sx != sx || sy != sy) sx = sy = 0;           /* NaN guard */
     if (coll != coll) coll = 0.5;
     if (yaw != yaw) yaw = 0;
+    if (mrud != mrud) mrud = 0;
 
     /* collective + fantail from keys */
     BOOL w = fg && key_down('W'), s = fg && key_down('S');
@@ -362,6 +411,7 @@ static UINT __attribute__((noinline)) joy_poll(UINT id, JINFOEX *ji)
     double step = cfg.ramp_ms > 0 ? dt / cfg.ramp_ms : 2.0;
     coll = approach(coll, coll_t, step);
     yaw  = approach(yaw, yaw_t, step * 2);
+    if (!rud && cfg.rudder_centre) mrud = approach(mrud, 0, step * 2);
 
     double z = cfg.invert_throttle ? 1.0 - coll : coll;
 
@@ -373,7 +423,7 @@ static UINT __attribute__((noinline)) joy_poll(UINT id, JINFOEX *ji)
     ji->dwXpos = axis(sx);
     ji->dwYpos = axis(sy);
     ji->dwZpos = (DWORD)(z * 65535.0 + 0.5);
-    ji->dwRpos = axis(yaw + cfg.yaw_trim);
+    ji->dwRpos = axis(yaw + mrud + cfg.yaw_trim);
     ji->dwUpos = ji->dwVpos = 32767;
     /* menus poll buttons too; only fire from the mouse while flying, so a menu
        click isn't also seen as joystick button 1 */
@@ -384,9 +434,9 @@ static UINT __attribute__((noinline)) joy_poll(UINT id, JINFOEX *ji)
     if (now - last_value_log >= 1000 && n_value_logs < 120) {
         last_value_log = now;
         ++n_value_logs;
-        logf_("t=%lu flags=0x%lx X=%lu Y=%lu Z=%lu R=%lu btn=%lu pov=%lu  keys W%d A%d S%d D%d",
+        logf_("t=%lu flags=0x%lx X=%lu Y=%lu Z=%lu R=%lu btn=%lu pov=%lu  keys W%d A%d S%d D%d rud%d",
               now, flags, ji->dwXpos, ji->dwYpos, ji->dwZpos, ji->dwRpos, ji->dwButtons, ji->dwPOV,
-              w, a, s, d);
+              w, a, s, d, rud);
     }
     return JOYERR_NOERROR_;
 }
@@ -431,15 +481,57 @@ static BOOL remap_r(UINT msg, WPARAM *wp, LPARAM *lp)
     return FALSE;
 }
 
+/* P -> Pause. The game stops polling the joystick while it is paused, so
+ * flying() goes false; remember that P paused it so the next P still resumes.
+ * The flag is toggled only in the window procedure, which sees each message
+ * once (the message loop can peek the same message more than once). */
+static volatile LONG g_p_paused, g_p_down;
+
+static BOOL p_active(void) { return cfg.p_pause && (flying() || g_p_paused || g_p_down); }
+
+static BOOL remap_p(UINT msg, WPARAM *wp, LPARAM *lp)
+{
+    if ((*lp & FROM_R_MARK) || !p_active()) return FALSE;
+    if (is_key_msg(msg) && *wp == 'P') {
+        *wp = VK_PAUSE;
+        *lp = (*lp & ~((LPARAM)0x00FF0000 | ((LPARAM)1 << 24))) | ((LPARAM)0x45 << 16) | FROM_R_MARK;
+        return TRUE;
+    }
+    return FALSE;
+}
+
+static BOOL blocked_p_char(UINT msg, WPARAM wp)
+{
+    return is_char_msg(msg) && (wp | 0x20) == 'p' && p_active();
+}
+
+/* bookkeeping for a key message as the game's window procedure gets it */
+static void track_pause(UINT msg, WPARAM wp, LPARAM lp)
+{
+    if (msg != WM_KEYDOWN && msg != WM_KEYUP) return;
+    BOOL ours = wp == VK_PAUSE && (lp & FROM_R_MARK);
+    if (ours && msg == WM_KEYDOWN && !(lp & (1 << 30))) {   /* first press, not auto-repeat */
+        InterlockedExchange(&g_p_paused, !g_p_paused);
+        InterlockedExchange(&g_p_down, 1);
+        logf_("P -> Pause (%s)", g_p_paused ? "paused" : "resumed");
+    } else if (ours && msg == WM_KEYUP) {
+        InterlockedExchange(&g_p_down, 0);
+    } else if (!ours && msg == WM_KEYDOWN && (wp == VK_PAUSE || wp == VK_ESCAPE)) {
+        InterlockedExchange(&g_p_paused, 0);  /* paused/resumed some other way */
+    }
+}
+
 static BOOL blocked(MSG *m)
 {
+    if (blocked_p_char(m->message, m->wParam)) return TRUE;
+    if (remap_p(m->message, &m->wParam, &m->lParam)) { log_key("loop", m->message, 'P', "remapped to Pause"); return FALSE; }
     if (blocked_key(m->message, m->wParam, m->lParam)) { log_key("loop", m->message, m->wParam, "blocked"); return TRUE; }
     if (remap_r(m->message, &m->wParam, &m->lParam)) log_key("loop", m->message, 'R', "remapped to D");
     return FALSE;
 }
 
 /* window-procedure filter on the game's window */
-static const char PROP_PREV[] = "BF2Controls.prev";
+static const char PROP_PREV[] = "ComancheFix.prev";
 
 static LRESULT CALLBACK game_wndproc(HWND h, UINT m, WPARAM w, LPARAM l)
 {
@@ -447,6 +539,9 @@ static LRESULT CALLBACK game_wndproc(HWND h, UINT m, WPARAM w, LPARAM l)
     if (is_key_msg(m) || is_char_msg(m)) {
         if (blocked_key(m, w, l)) { log_key("wndproc", m, w, "blocked"); return 0; }
         if (remap_r(m, &w, &l)) log_key("wndproc", m, 'R', "remapped to D");
+        if (blocked_p_char(m, w)) return 0;
+        if (remap_p(m, &w, &l)) log_key("wndproc", m, 'P', "remapped to Pause");
+        track_pause(m, w, l);
     }
     if (m == WM_NCDESTROY) RemovePropA(h, PROP_PREV);
     return prev ? CallWindowProcA(prev, h, m, w, l) : DefWindowProcA(h, m, w, l);
@@ -588,14 +683,18 @@ BOOL WINAPI DllMain(HINSTANCE inst, DWORD reason, LPVOID reserved)
         GetModuleFileNameA(NULL, exe, MAX_PATH);
         char *name = strrchr(exe, '\\');
         name = name ? name + 1 : exe;
-        if (lstrcmpiA(name, "WC3.EXE") != 0) cfg.enabled = 0;
+        BOOL is_game = lstrcmpiA(name, "WC3.EXE") == 0;
+        if (!is_game) cfg.enabled = 0;
 
-        if (cfg.log && cfg.enabled) {
+        if (cfg.log && is_game) {
             char path[MAX_PATH];
-            snprintf(path, sizeof path, "%sbf2controls.log", g_dir);
+            snprintf(path, sizeof path, "%scomanchefix.log", g_dir);
             g_log = fopen(path, "w");
         }
-        logf_("BF2 controls loaded into %s (%d winmm exports unresolved)", name, missing);
+        logf_("Comanche Fix loaded into %s (%d winmm exports unresolved), settings: %s", name, missing, g_ini);
+
+        /* the game's code is already mapped and hasn't run yet */
+        if (is_game) aimfix_apply(g_ini, logf_);
 
         if (cfg.enabled) {
             HMODULE user32 = GetModuleHandleA("user32.dll");
