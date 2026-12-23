@@ -157,6 +157,9 @@ static void fix_aim_height(double pct)
  * It is read in two places: the mission loader (0x436ABB, stores [0x42E1D4])
  * and the loadout menu (0x4BC3C3, stores [0x4BC319]/[0x4BC318], which the game
  * later copies into [0x42E1D4]). Both reads are scaled by per_pack/4.
+ * The loadout screen then fills the hardpoints one rack at a time until it reaches
+ * that count or runs out of hardpoints, and its + / - buttons add or remove one
+ * rack. The rack size (4) is hardcoded in all three, so it is patched as well.
  * Pad resupply (0x4AC604) refills up to [0x42E1D4], so it follows automatically. */
 int aimfix_rockets_per_pack;   /* read by the stubs */
 int aimfix_rocket_damage_pct;
@@ -223,6 +226,18 @@ static void fix_rocket_count(int per_pack)
     patch("rockets per pack (mission)", 0x436ABB, orig_mis, repl, 5);
     put_rel32(repl + 1, 0x4BC3C3 + 5, (DWORD)(UINT_PTR)rocket_count_menu_stub);
     patch("rockets per pack (loadout menu)", 0x4BC3C3, orig_menu, repl, 5);
+    static const struct { const char *what; DWORD va; int sign; } rack[3] = {
+        { "rockets per rack (loadout fill)", 0x4BDFF8,  1 },   /* mov eax,4  */
+        { "rockets per rack (+ button)",     0x4BDDE3,  1 },   /* mov eax,4  */
+        { "rockets per rack (- button)",     0x4BDDEF, -1 },   /* mov eax,-4 */
+    };
+    for (int i = 0; i < 3; ++i) {
+        BYTE o[5] = { 0xB8 }, r[5] = { 0xB8 };
+        int was = 4 * rack[i].sign, now = per_pack * rack[i].sign;
+        memcpy(o + 1, &was, 4);
+        memcpy(r + 1, &now, 4);
+        patch(rack[i].what, rack[i].va, o, r, 5);
+    }
     logf_("  rockets per pack = %d (game 4): a 32-rocket mission now has %d", per_pack, (32 * per_pack + 3) / 4);
 }
 
@@ -234,6 +249,36 @@ static void fix_rocket_damage(int pct)
     put_rel32(repl + 1, 0x4A8EB2 + 5, (DWORD)(UINT_PTR)rocket_damage_stub);
     if (patch("player rocket damage", 0x4A8EB2, orig, repl, 6))
         logf_("  player rocket damage = %d%% (15 -> %d per hit)", pct, 15 * pct / 100);
+}
+
+/* ---------------- waypoints ---------------- */
+/* The game can only step forward (W, code at 0x4AB900): index [slot*4+0x4AA320],
+ * wrapping at the count in byte [0x460790]. This steps the local player's index
+ * either way. Call it on the game's thread, in flight. Returns the new index,
+ * or -1 if nothing was changed. */
+int waypoint_step(int dir)
+{
+    static const BYTE orig[25] = {
+        0x8B, 0x04, 0xBD, 0x20, 0xA3, 0x4A, 0x00,       /* mov eax,[edi*4+4AA320] */
+        0x40,                                           /* inc eax                */
+        0x3A, 0x05, 0x90, 0x07, 0x46, 0x00,             /* cmp al,[460790]        */
+        0x72, 0x02,                                     /* jb +2                  */
+        0x33, 0xC0,                                     /* xor eax,eax            */
+        0x89, 0x04, 0xBD, 0x20, 0xA3, 0x4A, 0x00        /* mov [edi*4+4AA320],eax */
+    };
+    static int ok = -1;
+    if (ok < 0) ok = !IsBadReadPtr((void *)0x4AB900, sizeof orig) &&
+                     memcmp((void *)0x4AB900, orig, sizeof orig) == 0;
+    if (!ok) return -1;
+    DWORD slot = *(volatile DWORD *)0x4A7D90;           /* local player's object slot */
+    int count = *(volatile BYTE *)0x460790;
+    if (slot >= 10 || count < 1) return -1;
+    volatile int *idx = (volatile int *)(0x4AA320 + slot * 4);
+    int i = *idx + dir;
+    if (i >= count) i = 0;
+    if (i < 0) i = count - 1;
+    *idx = i;
+    return i;
 }
 
 void aimfix_apply(const char *ini, aimfix_log_t log)
@@ -258,7 +303,7 @@ void aimfix_apply(const char *ini, aimfix_log_t log)
 
     int per_pack = (int)ini_num(ini, "RocketsPerPack", 4);
     if (per_pack < 1) per_pack = 1;
-    if (per_pack > 19) per_pack = 19;
+    if (per_pack > 18) per_pack = 18;   /* 14 hardpoints x 18 = 252, the counter is one byte */
     if (per_pack != 4) fix_rocket_count(per_pack);
 
     int dmg = (int)ini_num(ini, "RocketDamagePercent", 100);

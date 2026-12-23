@@ -20,6 +20,7 @@ It also fixes the gun and rockets flying over targets you've locked (see [Weapon
 | Mouse wheel | Next / previous weapon |
 | Middle click | Re-centre the stick |
 | **R** | Cycle HUD (HMD) detail, which is the game's original D key |
+| **Page Up** / **Page Down** | Next / previous waypoint |
 | **P** | Pause / resume (the game's Pause key) |
 
 While you're flying, the game's own W/A/S/D keys are turned off so they don't also trigger waypoint, yaw or HUD functions. In the menus the mouse, wheel, clicks and keyboard all behave normally.
@@ -48,12 +49,13 @@ Each setting is explained in the file itself. If you're upgrading from v1.0, an 
 | `InvertPitch` | 1 | 1 = mouse forward raises the nose |
 | `ClimbCollective` / `DescendCollective` | 90 / 10 | Collective % while W / S is held |
 | `YawStrength` | 50 | How hard A / D push the pedals (1–100); also caps the Shift + mouse rudder |
-| `MouseRudderKey` | Shift | Hold it to yaw with mouse left / right. Shift, Ctrl, Alt, Caps, Space, a letter, or Off |
+| `MouseRudderKey` | Shift | Hold it to yaw with mouse left / right. Shift, Ctrl, Alt, Caps, Space, a letter, or Off. The game doesn't see this key while flying, so Shift no longer flips Limit Cyclic Range (which made the nose jump) |
 | `MouseRudderSensitivity` | 30 | Pedal movement per mouse count |
 | `MouseRudderCentreOnRelease` | 1 | 1 = pedals ease back to centre when you let go of the key |
 | `MouseWheelWeapons` | 1 | 1 = wheel down for next weapon, -1 = reversed, 0 = off |
 | `RightClickCycleTargets` | 1 | Right click = cycle targets (the game's Enter key) |
 | `HudDetailOnR` | 1 | R = cycle HUD detail while flying. Multiplayer chat on R is unavailable while flying when this is on |
+| `WaypointsOnPageKeys` | 1 | Page Up / Page Down = next / previous waypoint while flying. Their normal job, moving the pilot's view, is unavailable while flying when this is on |
 | `PauseOnP` | 1 | P = pause / resume while flying. P's normal job, TRGT Priority, is unavailable while flying when this is on |
 | `LockCursorWhileFlying` / `HideCursorWhileFlying` | 1 / 1 | Pin and hide the cursor during missions |
 | `Enabled` | 1 | 0 turns the mod off |

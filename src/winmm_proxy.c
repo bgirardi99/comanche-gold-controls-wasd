@@ -13,6 +13,7 @@
  *   right button   -> taps Enter (cycle targets)
  *   mouse wheel    -> taps '[' / ']' (previous / next weapon)
  *   P              -> the game's Pause key (pause / resume)
+ *   Page Up / Down -> next / previous waypoint
  *
  * While the game is polling the joystick (i.e. flying), the game's own W/A/S/D
  * key messages are filtered out so they don't also trigger waypoint/yaw/HUD keys.
@@ -33,6 +34,7 @@ typedef void *(__stdcall *getproc_t)(void *module, const char *name);
 int fwd_init(void *real_winmm, getproc_t getproc);
 extern void *p_joyGetPosEx, *p_joyGetDevCapsA; /* export stubs in forward.c */
 void aimfix_apply(const char *ini, void (*log)(const char *fmt, ...)); /* aimfix.c */
+int waypoint_step(int dir);                                            /* aimfix.c */
 
 /* winmm joystick structs (mmsystem.h is deliberately not included) */
 typedef struct {
@@ -92,6 +94,7 @@ static struct {
     int    wheel_weapons;     /* 1 = wheel down is next weapon, -1 = wheel up is next, 0 = off */
     int    block_keys;
     int    r_hud;
+    int    page_waypoints; /* Page Up / Down = next / previous waypoint while flying */
     int    p_pause;       /* P = the game's Pause key while flying */
     int    log;
 } cfg;
@@ -166,6 +169,7 @@ static void load_config(void)
     cfg.wheel_weapons     = (int)ini_num(ini, "MouseWheelWeapons", 1);
     cfg.block_keys        = (int)ini_num(ini, "BlockGameWASD", 1);
     cfg.r_hud             = (int)ini_num(ini, "HudDetailOnR", 1);
+    cfg.page_waypoints    = (int)ini_num(ini, "WaypointsOnPageKeys", 1);
     cfg.p_pause           = (int)ini_num(ini, "PauseOnP", 1);
     cfg.log               = (int)ini_num(ini, "Log", 1);
 }
@@ -378,6 +382,21 @@ static UINT __attribute__((noinline)) joy_poll(UINT id, JINFOEX *ji)
     LONG dx = InterlockedExchange(&g_dx, 0);
     LONG dy = InterlockedExchange(&g_dy, 0);
 
+    /* Page Up / Down: one waypoint per press */
+    if (cfg.page_waypoints) {
+        static BOOL up_was, dn_was;
+        BOOL up = fg && flying() && key_down(VK_PRIOR);
+        BOOL dn = fg && flying() && key_down(VK_NEXT);
+        int dir = (up && !up_was) - (dn && !dn_was);
+        up_was = up;
+        dn_was = dn;
+        if (dir) {
+            static int n;
+            int i = waypoint_step(dir);
+            if (n < 40) { ++n; logf_("waypoint %s -> index %d", dir > 0 ? "next" : "previous", i); }
+        }
+    }
+
     /* rudder modifier held: mouse X moves the pedals instead of rolling,
      * mouse Y still pitches (a precise aiming mode) */
     BOOL rud = fg && cfg.rudder_vk && key_down(cfg.rudder_vk);
@@ -521,8 +540,27 @@ static void track_pause(UINT msg, WPARAM wp, LPARAM lp)
     }
 }
 
+/* Keep the aiming-mode key from the game. While Shift is held the game flips its
+ * "Limit Cyclic Range" option (0x4AD62F), which scales the stick to 3/8, so the
+ * nose jumped whenever aiming mode started or ended. joy_poll reads the key with
+ * GetAsyncKeyState and still sees it. Only key-down is hidden: a key-up must always
+ * get through, or a Shift pressed before the mission would stay stuck. */
+static BOOL blocked_aim_key(UINT msg, WPARAM wp)
+{
+    return cfg.rudder_vk && (msg == WM_KEYDOWN || msg == WM_SYSKEYDOWN) &&
+           wp == (WPARAM)cfg.rudder_vk && (flying() || g_p_paused);
+}
+
+/* Page Up / Down normally move the pilot's view; joy_poll uses them for waypoints */
+static BOOL blocked_page_key(UINT msg, WPARAM wp)
+{
+    return cfg.page_waypoints && msg == WM_KEYDOWN && (wp == VK_PRIOR || wp == VK_NEXT) && flying();
+}
+
 static BOOL blocked(MSG *m)
 {
+    if (blocked_page_key(m->message, m->wParam)) return TRUE;
+    if (blocked_aim_key(m->message, m->wParam)) { log_key("loop", m->message, m->wParam, "hidden (aiming mode)"); return TRUE; }
     if (blocked_p_char(m->message, m->wParam)) return TRUE;
     if (remap_p(m->message, &m->wParam, &m->lParam)) { log_key("loop", m->message, 'P', "remapped to Pause"); return FALSE; }
     if (blocked_key(m->message, m->wParam, m->lParam)) { log_key("loop", m->message, m->wParam, "blocked"); return TRUE; }
@@ -537,6 +575,8 @@ static LRESULT CALLBACK game_wndproc(HWND h, UINT m, WPARAM w, LPARAM l)
 {
     WNDPROC prev = (WNDPROC)GetPropA(h, PROP_PREV);
     if (is_key_msg(m) || is_char_msg(m)) {
+        if (blocked_page_key(m, w)) return 0;
+        if (blocked_aim_key(m, w)) { log_key("wndproc", m, w, "hidden (aiming mode)"); return 0; }
         if (blocked_key(m, w, l)) { log_key("wndproc", m, w, "blocked"); return 0; }
         if (remap_r(m, &w, &l)) log_key("wndproc", m, 'R', "remapped to D");
         if (blocked_p_char(m, w)) return 0;
