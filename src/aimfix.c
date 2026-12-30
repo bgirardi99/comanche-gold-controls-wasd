@@ -1077,7 +1077,7 @@ void aimfix_apply(const char *ini, aimfix_log_t log)
     if (rate >= 0.5) fix_rocket_auto(rate);
     if ((int)ini_num(ini, "GunInstantFire", 1)) fix_gun_delay();
 
-    double spread = ini_num(ini, "RocketSpread", 29);
+    double spread = ini_num(ini, "RocketSpread", 19);
     if (spread > 100) spread = 100;
     if (spread > 0) fix_rocket_spread(spread);
 }

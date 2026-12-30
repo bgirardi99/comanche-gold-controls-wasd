@@ -37,8 +37,6 @@ While you're flying, the game's own W/A/S/D keys are turned off so they don't al
 
 ## Install
 
-> The instant trigger, automatic rocket fire, splash, spread and impact crosshair are newer than release v1.1.0. Until the next release, [build from source](#building-from-source) to get them.
-
 1. Download `comanche-gold-controls-wasd-vX.Y.Z.zip` from [Releases](../../releases).
 2. Extract `winmm.dll` and `comanchefix.ini` into the Comanche Gold folder, next to `WC3.EXE`.
 3. Start the game, press **ESC** and set:
