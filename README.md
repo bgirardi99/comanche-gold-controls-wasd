@@ -1,10 +1,20 @@
-# Comanche Gold: mouse + WASD controls (Battlefield 2 style)
+# Comanche Gold, modernised: mouse + WASD controls and better weapons
 
 Fly **NovaLogic's Comanche Gold** (1998) with **mouse and keyboard**, Battlefield 2 helicopter style, on **Windows 10 / 11**. No joystick, **no vJoy, FreePIE or AutoHotkey**, and nothing to install or run in the background. You drop one DLL into the game folder.
 
 Comanche Gold only supports a joystick (or a keyboard for everything). This mod adds a virtual joystick that the game reads like a real one, driven by your mouse and W/A/S/D.
 
-It also fixes the gun and rockets flying over targets you've locked (see [Weapon aim fixes](#weapon-aim-fixes-and-rocket-tweaks)), and makes the rockets worth carrying.
+## What this mod is for
+
+Comanche Gold is still a great helicopter game, but its controls and some of its weapons show their age. The aim is to make it play like a modern game without turning it into a different one:
+
+- **Modern controls.** Fly with mouse and keyboard, with no joystick and no extra software. In single player, the gun and rockets fire the moment you click.
+- **Rockets worth using, and fun.** In the original they fire one per click, have no splash damage, can pass straight through a target and all fly exactly the same path. Here you hold the button for a stream of rockets that scatter over an area and damage what they land near, with a crosshair showing where they'll hit.
+- **Grounded in reality.** Unguided rockets are area weapons, so they get stronger through volume and splash, not pinpoint accuracy. The spread setting is in the same unit as published Hydra 70 figures, and guided Hellfires still hit four times as hard as a rocket. Where realism and fun pull apart, the default is a compromise and the setting's description says so.
+- **Fixes before tweaks.** Several changes simply correct bugs in the original, such as rockets and gun rounds flying over a locked target.
+- **Your choice.** Almost everything can be adjusted or turned off in one text file, enemy weapons are left alone, and the game's own files are never changed.
+
+See [Weapon fixes and rocket changes](#weapon-fixes-and-rocket-changes) for the details.
 
 ## Controls
 
@@ -26,6 +36,8 @@ It also fixes the gun and rockets flying over targets you've locked (see [Weapon
 While you're flying, the game's own W/A/S/D keys are turned off so they don't also trigger waypoint, yaw or HUD functions. In the menus the mouse, wheel, clicks and keyboard all behave normally.
 
 ## Install
+
+> The instant trigger, automatic rocket fire, splash, spread and impact crosshair are newer than release v1.1.0. Until the next release, [build from source](#building-from-source) to get them.
 
 1. Download `comanche-gold-controls-wasd-vX.Y.Z.zip` from [Releases](../../releases).
 2. Extract `winmm.dll` and `comanchefix.ini` into the Comanche Gold folder, next to `WC3.EXE`.
@@ -61,9 +73,9 @@ Each setting is explained in the file itself. If you're upgrading from v1.0, an 
 | `Enabled` | 1 | 0 turns the mod off |
 | `Log` | 1 | Writes `comanchefix.log` (useful for bug reports) |
 
-## Weapon aim fixes and rocket tweaks
+## Weapon fixes and rocket changes
 
-When you have a target locked, the game aims the chin gun and the rocket launch angle at it for you. Both tend to fly high. The mod patches two causes in memory when the game starts; `WC3.EXE` on disk is never changed. Settings are in the `[Weapons]` section:
+When you have a target locked, the game aims the chin gun and the rocket launch angle at it for you. Both tend to fly high. The mod fixes two causes of that, and changes how the rockets work. It's all done in memory when the game starts; `WC3.EXE` on disk is never changed. Settings are in the `[Weapons]` section:
 
 | Setting | Default | What it does |
 |---|---|---|
@@ -72,8 +84,14 @@ When you have a target locked, the game aims the chin gun and the rocket launch 
 | `GunRecoilAfterShot` | 1 | The game kicks the nose up for recoil and *then* fires the round, so bullets left high, more so over a burst. 1 = fire first, then the same recoil |
 | `GunDropCompensation` | 100 | How much the gun aims up for bullet drop, in % (100 = game) |
 | `AimHeightPercent` | 50 | Where on the target both weapons aim: 0 = base, 50 = middle (game), 100 = top |
-| `RocketsPerPack` | 7 | The game's packs hold 4 rockets; 7 matches the real M260 7-tube pod. A 32-rocket mission becomes 56. 4 = original |
-| `RocketDamagePercent` | 200 | Damage of your rockets (game = 100, i.e. 15 per hit; Hellfire is 100). Enemy rockets are unchanged |
+| `GunInstantFire` | 1 | The game passes the fire button on to the gun with a delay of up to about 0.3 s. 1 = fire at once, at the same rate of fire (single player only) |
+| `RocketsPerPack` | 4 | Rockets per pack. 4 = original. 7 matches the real M260 7-tube pod and turns a 32-rocket mission into 56 |
+| `RocketsPerSecond` | 15 | Automatic fire while you hold the fire button, like the gun (which fires 7.8 per second). 15 (maximum) and 8 are perfectly even. At 15 a click fires 1 or 2. In single player it also removes the game's ~0.2 s delay between click and rocket. 0 = off, one rocket per click as in the original game |
+| `RocketSpread` | 19 | Spread of your rockets, as CEP in mils: half land within about this many metres of the aim point per km of range. They leave the pod straight and drift off on the way. 29 is the figure for the real unguided Hydra 70, and 19 is a compromise so they stay useful at long range ([NSWC Indian Head, 2003](https://ndia.dtic.mil/wp-content/uploads/2003/gun/hawl.pdf)). The impact crosshair marks the centre. Enemy rockets are unchanged. 0 = off, as in the original game |
+| `RocketDamagePercent` | 167 | Damage of your rockets (game = 100, i.e. 15 per hit, so 167 = 25; Hellfire is 100). Enemy rockets are unchanged |
+| `RocketSplashRadius` | 24 | Splash damage of your rockets, in metres from the target's hull: full damage up close, zero at the edge. Hurts friendly units and buildings too, never a player's helicopter. 0 = off; the original game has no splash |
+| `RocketHitCheckEveryTick` | 1 | The game tests rockets for a hit only every 4th tick, so fast ones can skip through a target. 1 = test your rockets every tick |
+| `RocketImpactCrosshair` | 1 | Crosshair on the HUD where a rocket fired now would hit, counting the helicopter's own movement, terrain and objects in the way. You still have to lead moving targets. 0 = off |
 | `Enabled` | 1 | 0 turns all the weapon changes off |
 
 The log lists each fix as applied, or skipped if your `WC3.EXE` has different code at that spot.
@@ -101,7 +119,7 @@ It works alongside this mod.
 - **Everything else is passed through:** the other 190 `winmm` functions (sound, MIDI, timers) are forwarded to the real `SysWOW64\winmm.dll`.
 - **Key filtering:** the game's own W/A/S/D/R keypresses are filtered in its message loop and in its window procedure. The proxy only treats you as flying when the game asks for the stick axes, which it only does during a mission.
 
-- **Aim fixes:** the auto-aim code is at `0x4AB274`–`0x4AB448` in `WC3.EXE`. The proxy rewrites four spots there and in the gun's fire code (`0x4ABA90`), each only after checking the original bytes. Details are in `src/aimfix.c`.
+- **Weapon changes:** the proxy patches the game's auto-aim, fire, rocket flight, loadout and HUD code in memory, each spot only after checking the original bytes. The addresses and the reasoning are in `src/aimfix.c`.
 
 Problems that came up along the way, kept here in case they help anyone patching other NovaLogic games:
 - **Broken stick values:** the game uses MMX and calls into the DLL with the x87 FPU registers still in use. Any floating-point maths there comes out as NaN, which looked like the stick jammed to one side. The proxy saves and restores the FPU state (`fnsave`/`frstor`) around its own code.
@@ -120,6 +138,8 @@ src\build.bat path\to\zig.exe  path\to\output\folder
 
 ## Compatibility
 
+- **Multiplayer is untested.** Everyone would need the mod with the same weapon settings, or the games can get out of sync.
+- Mission replays match until you close the game. Replays loaded later may show gun and rocket fire differently.
 - Tested with the Windows version of Comanche Gold (`WC3.EXE`) on Windows 11.
 - The 32-bit DLL only takes over inside `WC3.EXE`. Other programs in the folder, like `EDITOR.EXE`, load it in pass-through mode.
 - Comanche Gold is © NovaLogic. This project includes no game files and isn't affiliated with NovaLogic or THQ Nordic.

@@ -176,6 +176,7 @@ static void load_config(void)
 
 /* ---------------- shared input state ---------------- */
 static volatile LONG  g_dx, g_dy, g_lmb, g_recenter;
+static volatile LONG  g_click;      /* GetTickCount of the last left click in flight, 0 = used up */
 static volatile DWORD g_last_poll;
 static volatile LONG  g_clipped;
 
@@ -213,6 +214,18 @@ static void tap_key(WORD vk, WORD scan)
     SendInput(1, &in, sizeof in);
 }
 
+/* For the rockets (aimfix.c), on the game's thread: 1 = the fire button (left mouse
+ * button, or the game's own Ctrl) is down, +2 = the mouse was clicked since the last
+ * call, even if it is up again already. */
+int fire_button_live(void)
+{
+    if (!game_foreground() || !flying()) return 0;
+    LONG click = InterlockedExchange(&g_click, 0);
+    int r = (g_lmb || *(volatile BYTE *)0x4C23D9) ? 1 : 0;
+    if (click && GetTickCount() - (DWORD)click < 150) r |= 2;
+    return r;
+}
+
 /* ---------------- raw mouse thread ---------------- */
 static LRESULT CALLBACK sink_proc(HWND h, UINT m, WPARAM w, LPARAM l)
 {
@@ -229,6 +242,8 @@ static LRESULT CALLBACK sink_proc(HWND h, UINT m, WPARAM w, LPARAM l)
             }
             USHORT bf = rm->usButtonFlags;
             if (bf & RI_MOUSE_LEFT_BUTTON_DOWN) InterlockedExchange(&g_lmb, fg ? 1 : 0);
+            if ((bf & RI_MOUSE_LEFT_BUTTON_DOWN) && fg && flying())
+                InterlockedExchange(&g_click, (LONG)(GetTickCount() | 1));
             if (bf & RI_MOUSE_LEFT_BUTTON_UP)   InterlockedExchange(&g_lmb, 0);
             if ((bf & RI_MOUSE_MIDDLE_BUTTON_DOWN) && fg) InterlockedExchange(&g_recenter, 1);
             if ((bf & RI_MOUSE_RIGHT_BUTTON_DOWN) && fg && flying() && cfg.right_target)
